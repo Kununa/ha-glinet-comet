@@ -98,6 +98,9 @@ NEVER_TOUCH = (
     "/api/upgrade/reboot",
     "/api/upgrade/reset_default",
     "/api/upgrade/start",
+    "/api/upgrade/download",
+    "/api/upgrade/beta/download",
+    "/api/upgrade/download_cancel",
     "/api/msd/partition_format",
     "/api/switch/reset",
 )

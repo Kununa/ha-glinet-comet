@@ -572,6 +572,33 @@ class CometApiClient:
         """
         await self._request("GET", "/api/upgrade/reboot")
 
+    async def upgrade_download(self) -> int:
+        """Start the firmware download (release channel); return its total size.
+
+        The device replies at once and keeps downloading in the background;
+        calling it again restarts the download. Side-effecting GET.
+        """
+        result = await self._request("GET", "/api/upgrade/download", timeout=60)
+        size = result.get("size")
+        if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+            raise CometApiError("upgrade/download returned no size", status=200)
+        return size
+
+    async def get_upgrade_download_info(self) -> dict[str, Any]:
+        """Fetch download progress (``size`` / ``total_size``)."""
+        return await self._request("GET", "/api/upgrade/download_info")
+
+    async def upgrade_start(self) -> None:
+        """Flash the downloaded firmware (keeps config); the device reboots ~1s later.
+
+        Failure is still HTTP 200 ``ok: true`` with ``status: "Upgrade failed"``.
+        Never sends ``skip_verify`` or ``save_config=false``.
+        """
+        result = await self._request("POST", "/api/upgrade/start", timeout=600)
+        if result.get("status") != "Upgrade started":
+            detail = result.get("message") or result.get("stderr") or result.get("status")
+            raise CometApiError(f"Upgrade failed: {detail}", status=200)
+
     # --- Snapshot ---
 
     async def get_snapshot(self) -> bytes | None:

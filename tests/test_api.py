@@ -435,6 +435,55 @@ async def test_reboot_uses_get_not_post():
     assert urlsplit(url).path == "/api/upgrade/reboot"
 
 
+@pytest.mark.asyncio
+async def test_upgrade_download_returns_size_and_uses_get():
+    session = _FakeSession([_login_ok(), _ok({"size": 123})])
+    client = _client(session)
+    assert await client.upgrade_download() == 123
+    method, url, _ = session.requests[-1]
+    assert method == "GET" and urlsplit(url).path == "/api/upgrade/download"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload", [{}, {"size": 0}, {"size": "x"}])
+async def test_upgrade_download_bad_size(payload):
+    client = _client(_FakeSession([_login_ok(), _ok(payload)]))
+    with pytest.raises(CometApiError):
+        await client.upgrade_download()
+
+
+@pytest.mark.asyncio
+async def test_get_upgrade_download_info():
+    session = _FakeSession([_login_ok(), _ok({"size": 1, "total_size": 2})])
+    client = _client(session)
+    assert await client.get_upgrade_download_info() == {"size": 1, "total_size": 2}
+    assert urlsplit(session.requests[-1][1]).path == "/api/upgrade/download_info"
+
+
+@pytest.mark.asyncio
+async def test_upgrade_start_ok_posts_without_flags():
+    session = _FakeSession([_login_ok(), _ok({"status": "Upgrade started"})])
+    client = _client(session)
+    await client.upgrade_start()
+    method, url, _ = session.requests[-1]
+    assert method == "POST"
+    assert urlsplit(url).path == "/api/upgrade/start" and urlsplit(url).query == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload,text",
+    [
+        ({"status": "Upgrade failed", "message": "bad sig"}, "bad sig"),
+        ({"status": "Upgrade failed", "stderr": "oops"}, "oops"),
+    ],
+)
+async def test_upgrade_start_failure_in_200(payload, text):
+    client = _client(_FakeSession([_login_ok(), _ok(payload)]))
+    with pytest.raises(CometApiError, match=text):
+        await client.upgrade_start()
+
+
 # --- Snapshot ---
 
 

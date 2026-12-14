@@ -13,6 +13,13 @@ State is pushed from the device over a WebSocket (local push) with a slow
 HTTP-poll tier for the handful of reads (hostname, network, firmware) the
 socket doesn't carry.
 
+## What's new in 0.7.0
+
+The Firmware update entity can now install the latest release from Home
+Assistant, with download progress. The Comet keeps its settings and reboots to
+flash. Based on the public firmware source (1.10.0); not yet verified by a
+live install.
+
 ## What's new in 0.5.0
 
 Comet PoE video wake: the Screen camera now auto-wakes the video capture
@@ -79,7 +86,7 @@ Assistant **2025.8** or newer.
 | select | Active Port | Comet X only; switches the active target port |
 | select | Mouse Output | Config; HID mouse output mode (usb, usb_rel, ...) |
 | camera | Screen | JPEG snapshot of the captured video, not a live stream |
-| update | Firmware | Read-only — see [Notes](#notes--gotchas) |
+| update | Firmware | Install supported — see [Notes](#notes--gotchas) |
 
 ### Services
 
@@ -173,9 +180,10 @@ valid for a ±30 second window.
   `/api/switch` (the Comet PoE on V1.10.1 release2 404s it).
 - **MSD images**: images must be uploaded to the Comet through its own web
   UI first; the `MSD Image` select only chooses among images already there.
-- **Firmware**: the Firmware update entity is read-only — it shows when
-  GL.iNet publishes a newer version; install it from the Comet's own web UI
-  (System → Upgrade).
+- **Firmware**: the Firmware update entity shows when GL.iNet publishes a
+  newer version and can install it (release channel only, settings kept). The
+  Comet downloads, flashes and reboots, so it is offline for a few minutes. If
+  Install fails, use the Comet's own web UI (System → Upgrade).
 - **Resilient polling**: a single subsystem's API error no longer makes
   every entity unavailable — that subsystem just keeps its last value until
   the next successful poll (a connection or auth failure, or every core
@@ -186,7 +194,6 @@ valid for a ±30 second window.
 - OLED screen (`custom_screen`)
 - Wake-on-LAN
 - Fingerbot
-- Installing firmware updates from Home Assistant
 - Uploading MSD images from Home Assistant
 
 ## Development

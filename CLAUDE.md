@@ -267,6 +267,23 @@ Existing reads match the RM1PE shapes. New:
   above doesn't occur in practice). Back to a live port: signal + 200
   snapshot within ~1s.
 
+## Firmware install (v0.7.0; contract from public glkvm source 1.10.0, NOT yet verified by a live install)
+
+- `GET upgrade/download` -> `{size}` at once, downloads in background (calling
+  again restarts it; side-effecting GET, in `NEVER_TOUCH`). `GET
+  upgrade/download_info` -> `{size,total_size}`; a failed download only stops
+  growing. `POST upgrade/start` flashes (keeps config) and reboots ~1s later;
+  failure is HTTP 200 `ok:true` with `status:"Upgrade failed"` (+`message`/
+  `stderr`). Never send `skip_verify`/`save_config=false`; release channel only.
+- `update.py`: own `_installing` flag (HA resets `_attr_in_progress`). Foreground:
+  download + poll (2s; stall 60s -> error; only `CometConnectionError` tolerated
+  between polls; `total_size` 0/non-int falls back to `upgrade_download()`'s
+  size), then `upgrade_start()`. Only `CometConnectionError` or `CometApiError`
+  502/504 from start is "ambiguous" -> proceed; any other error raises and
+  clears flags. Background `_watch_task` reads only coordinator state (no client
+  calls, no login-lockout risk) until `installed_version` differs from the
+  pre-install one (15 min); the WS reconnect refreshes `upgrade_version`.
+
 ## Destructive GET routes — never probe
 
 `/api/upgrade/reboot` and `/api/upgrade/reset_default` are registered as

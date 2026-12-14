@@ -523,6 +523,13 @@ def _stub_homeassistant() -> None:
     class _UpdateDeviceClass:
         FIRMWARE = "firmware"
 
+    class _UpdateEntityFeature:
+        INSTALL = 1
+        PROGRESS = 4
+
+        def __init__(self, v=0):
+            self.v = v
+
     class _UpdateEntity:
         @property
         def in_progress(self):
@@ -531,6 +538,7 @@ def _stub_homeassistant() -> None:
     ha_comp_update = _mod(
         "homeassistant.components.update",
         UpdateEntity=_UpdateEntity,
+        UpdateEntityFeature=_UpdateEntityFeature,
         UpdateDeviceClass=_UpdateDeviceClass,
     )
 
