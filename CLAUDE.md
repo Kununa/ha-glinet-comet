@@ -267,7 +267,12 @@ Existing reads match the RM1PE shapes. New:
   above doesn't occur in practice). Back to a live port: signal + 200
   snapshot within ~1s.
 
-## Firmware install (v0.7.0; contract from public glkvm source 1.10.0, NOT yet verified by a live install)
+## Firmware install (v0.7.0; contract from public glkvm source 1.10.0; verified live 2026-12-14, Comet X V1.10.3 → V1.10.5; PoE install untested)
+
+- Observed: WS down ~3 min for flash + reboot. One login was rejected (403)
+  during that window although the credentials were fine (cause unconfirmed;
+  maybe the clock before NTP sync), leaving a stale HA reauth prompt. If the
+  WS loop hits that 403 instead of the poll, `_ws_loop` returns for good.
 
 - `GET upgrade/download` -> `{size}` at once, downloads in background (calling
   again restarts it; side-effecting GET, in `NEVER_TOUCH`). `GET

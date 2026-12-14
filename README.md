@@ -17,8 +17,7 @@ socket doesn't carry.
 
 The Firmware update entity can now install the latest release from Home
 Assistant, with download progress. The Comet keeps its settings and reboots to
-flash. Based on the public firmware source (1.10.0); not yet verified by a
-live install.
+flash. Verified live on a Comet X (V1.10.3 → V1.10.5).
 
 ## What's new in 0.5.0
 
