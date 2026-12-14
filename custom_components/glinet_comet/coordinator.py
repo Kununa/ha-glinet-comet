@@ -62,6 +62,7 @@ from .api import (
 from . import parsers
 from .video_session import CometVideoManager
 from .const import (
+    AUTH_RETRY_DELAY,
     CONF_KEEP_VIDEO_ACTIVE,
     CONF_SCAN_INTERVAL,
     CONF_WS_RECONNECT_DELAY,
@@ -73,6 +74,9 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# Extra seconds past the login hold before the WS loop retries.
+_AUTH_RETRY_MARGIN = 1.0
 
 # Rarely-changing reads, re-read at most once per SLOW_READ_INTERVAL.
 # network is deliberately NOT gated: an IP/DHCP change must show within
@@ -148,6 +152,10 @@ class CometDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_sw_version: str | None = None
         self._ws_failures = 0
         self._ws_connected_at: float | None = None
+        # An established WS dropped and none has connected since.
+        self._was_offline = False
+        self._auth_hold_gen: int | None = None
+        self._auth_hold_until = 0.0
         self.video = CometVideoManager(hass, self)
         self._state: dict[str, Any] = {
             "atx": {},
@@ -262,6 +270,11 @@ class CometDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # any single optional-field failure, regardless of which read hit them.
         for result in by_key.values():
             if isinstance(result, CometAuthError):
+                wait = self._defer_auth_error()
+                if wait is not None:
+                    raise UpdateFailed(
+                        f"Comet rejected login after being offline; retrying in {int(wait)}s"
+                    ) from result
                 raise ConfigEntryAuthFailed(str(result)) from result
         for result in by_key.values():
             if isinstance(result, CometRateLimitError):
@@ -416,8 +429,18 @@ class CometDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except asyncio.CancelledError:
                 raise
             except CometAuthError as err:
-                _LOGGER.error("Comet WebSocket authentication failed: %s", err)
                 self._set_ws_connected(False)
+                wait = self._defer_auth_error()
+                if wait is not None:
+                    _LOGGER.warning(
+                        "Comet rejected login after being offline (%s); "
+                        "retrying once in %ds",
+                        err,
+                        int(wait),
+                    )
+                    await asyncio.sleep(wait + _AUTH_RETRY_MARGIN)
+                    continue
+                _LOGGER.error("Comet WebSocket authentication failed: %s", err)
                 self.entry.async_start_reauth(self.hass)
                 return
             except CometRateLimitError as err:
@@ -447,6 +470,22 @@ class CometDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "Comet WebSocket closed; reconnecting in %ds", delay
                 )
                 await asyncio.sleep(delay)
+
+    def _defer_auth_error(self) -> float | None:
+        """Seconds to wait if this auth error is a first, post-offline rejection.
+
+        Decided by the client's rejection count (not the clock), so an error
+        raised just before the hold expires is not mistaken for a second
+        rejection. The hold is armed once per rejection, never extended.
+        """
+        if not self._was_offline or self.client.login_rejections != 1:
+            return None
+        gen = self.client.login_gen
+        if self._auth_hold_gen != gen:
+            self._auth_hold_gen = gen
+            self._auth_hold_until = monotonic() + AUTH_RETRY_DELAY
+            self.client.hold_login(AUTH_RETRY_DELAY)
+        return max(0.0, self._auth_hold_until - monotonic())
 
     def _next_ws_delay(self) -> float:
         """Return the next reconnect delay: base * 2**failures, capped at 300s.
@@ -481,6 +520,7 @@ class CometDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         reconnect = self._ws_has_connected_once
         self._ws_has_connected_once = True
         self._ws_connected_at = monotonic()
+        self._was_offline = False
         self._set_ws_connected(True)
         if self._keep_video_active:
             self.video.async_on_ws_connected()
@@ -527,6 +567,8 @@ class CometDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Update the ``ws_connected`` flag and push it to listeners."""
         if self._state.get("ws_connected") == connected:
             return
+        if not connected:
+            self._was_offline = True
         self._state["ws_connected"] = connected
         self._push_state()
 

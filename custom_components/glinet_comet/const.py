@@ -29,3 +29,6 @@ DEFAULT_KEEP_VIDEO_ACTIVE: Final = False
 DEFAULT_VERIFY_SSL: Final = False
 
 SLOW_READ_INTERVAL: Final = 6 * 3600
+
+# Wait before the one retry of a login rejected right after the Comet was offline.
+AUTH_RETRY_DELAY: Final = 120

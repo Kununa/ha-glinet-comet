@@ -97,6 +97,9 @@ class CometApiClient:
         self._last_login_error: CometError | None = None
         self._login_failed_for: str | None = None
         self._login_failed_at: float = 0.0
+        # Consecutive login POSTs rejected with 401/403 (reset on success).
+        self.login_rejections: int = 0
+        self._login_hold_until: float | None = None
 
     @staticmethod
     def _normalize_host(host: str) -> str:
@@ -152,8 +155,10 @@ class CometApiClient:
                 if resp.status == 429:
                     raise CometRateLimitError(await self._read_remaining_time(resp))
                 if resp.status == 403:
+                    self.login_rejections += 1
                     raise CometAuthError("password or 2FA code rejected")
                 if resp.status == 401:
+                    self.login_rejections += 1
                     raise CometAuthError("authentication failed")
                 if resp.status != 200:
                     await self._raise_generic_error(method, path, resp)
@@ -176,6 +181,8 @@ class CometApiClient:
                     )
                 self._token = token
                 self._last_login_error = None
+                self.login_rejections = 0
+                self._login_hold_until = None
         except CometError:
             raise
         except asyncio.TimeoutError as err:
@@ -225,6 +232,19 @@ class CometApiClient:
             return self._token
         return await self._reauth(None)
 
+    @property
+    def login_gen(self) -> int:
+        """Counts finished ``_reauth`` login attempts (identifies a rejection)."""
+        return self._login_gen
+
+    def hold_login(self, seconds: float) -> None:
+        """Block re-login POSTs for ``seconds``; callers re-raise the last error.
+
+        Cleared on expiry or any successful login. ``async_login()`` called
+        directly (config flow) is unaffected.
+        """
+        self._login_hold_until = monotonic() + seconds
+
     async def _reauth(self, stale_token: str | None) -> str:
         """Re-login under a lock, reusing a token another caller already got.
 
@@ -239,6 +259,13 @@ class CometApiClient:
         async with self._login_lock:
             if self._token is not None and self._token != stale_token:
                 return self._token
+            if self._login_hold_until is not None:
+                if (
+                    monotonic() < self._login_hold_until
+                    and self._last_login_error is not None
+                ):
+                    raise self._last_login_error
+                self._login_hold_until = None
             if (
                 self._last_login_error is not None
                 and self._login_failed_for == stale_token

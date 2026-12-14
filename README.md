@@ -13,6 +13,14 @@ State is pushed from the device over a WebSocket (local push) with a slow
 HTTP-poll tier for the handful of reads (hostname, network, firmware) the
 socket doesn't carry.
 
+## What's new in 0.7.1
+
+A login the Comet rejects right after it was offline (for example while it
+reboots) no longer prompts for reauthentication at once. The integration waits
+two minutes and tries one more time, and only then asks for the password.
+Side effect: a password that really did change while the Comet was offline
+takes about two minutes longer to prompt.
+
 ## What's new in 0.7.0
 
 The Firmware update entity can now install the latest release from Home

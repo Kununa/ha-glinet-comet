@@ -1691,3 +1691,178 @@ async def test_superseded_slow_read_not_stamped():
     client.get_info = get_info
     await coord._async_update_data()
     assert "info_system" not in coord._slow_last
+
+
+# --- Login rejected while the Comet boots: one delayed retry -----------------
+
+from custom_components.glinet_comet import api as _api_mod  # noqa: E402
+from custom_components.glinet_comet import coordinator as _coord_mod  # noqa: E402
+from custom_components.glinet_comet.api import CometApiClient  # noqa: E402
+
+
+class _LoginResp:
+    def __init__(self, status):
+        self.status = status
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def json(self, content_type=None):
+        return {"ok": True, "result": {"token": "NEW"}}
+
+
+class _LoginSession:
+    """Scripted login POSTs: 403 or 200; counts every POST."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.posts = 0
+
+    def request(self, method, url, **kwargs):
+        self.posts += 1
+        return _LoginResp(self.script.pop(0) if self.script else 403)
+
+
+class AuthClient(FakeClient):
+    """FakeClient whose every call goes through the real token/login logic."""
+
+    def __init__(self, script, **kw) -> None:
+        super().__init__()
+        self.session = _LoginSession(script)
+        self.api = CometApiClient(self.session, "10.0.0.5", "admin", "pw", **kw)
+        self.api._token = "OLD"  # stale: the device rebooted
+        self.ws_to_return = FakeWS([])
+
+    login_rejections = property(lambda self: self.api.login_rejections)
+    login_gen = property(lambda self: self.api.login_gen)
+
+    def hold_login(self, seconds):
+        self.api.hold_login(seconds)
+
+    async def _call(self, name, result):
+        token = await self.api._get_token()
+        if token == "OLD":
+            await self.api._reauth(token)  # what a 401/403 would trigger
+        return await super()._call(name, result)
+
+
+class Clock:
+    def __init__(self, monkeypatch) -> None:
+        self.now = 1000.0
+        self.sleeps: list[float] = []
+        self.stop_after: int | None = None
+        for mod in (_api_mod, _coord_mod):
+            monkeypatch.setattr(mod, "monotonic", lambda: self.now)
+        monkeypatch.setattr(_coord_mod, "AUTH_RETRY_DELAY", 40)
+        monkeypatch.setattr(asyncio, "sleep", self.sleep)
+
+    async def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+        if self.stop_after is not None and len(self.sleeps) >= self.stop_after:
+            raise asyncio.CancelledError()
+
+
+def _offline_coord(script, monkeypatch, *, offline=True, **kw):
+    client = AuthClient(script, **kw)
+    coord = make_coordinator(client)
+    coord._was_offline = offline
+    return coord, client, Clock(monkeypatch)
+
+
+@pytest.mark.asyncio
+async def test_ws_rejected_login_after_offline_retries_once_and_recovers(monkeypatch):
+    coord, client, clock = _offline_coord([403, 200], monkeypatch)
+    clock.stop_after = 2  # 1: auth wait, 2: reconnect delay after the good connect
+    with pytest.raises(asyncio.CancelledError):
+        await coord._ws_loop()
+    assert clock.sleeps[0] == 40 + 1
+    assert client.session.posts == 2
+    assert coord.entry.async_start_reauth_calls == 0
+    assert client.login_rejections == 0
+
+
+@pytest.mark.asyncio
+async def test_ws_two_rejections_start_reauth(monkeypatch):
+    coord, client, clock = _offline_coord([403, 403], monkeypatch)
+    await coord._ws_loop()
+    assert clock.sleeps == [41]
+    assert client.session.posts == 2
+    assert coord.entry.async_start_reauth_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_poll_deferred_then_recovers(monkeypatch):
+    coord, client, clock = _offline_coord([403, 200], monkeypatch)
+    with pytest.raises(UpdateFailed):
+        await coord._async_update_data()
+    assert client.session.posts == 1  # burst of reads, one login
+    clock.now += 41
+    await coord._async_update_data()
+    assert client.session.posts == 2
+
+
+@pytest.mark.asyncio
+async def test_poll_second_rejection_raises_auth_failed(monkeypatch):
+    coord, client, clock = _offline_coord([403, 403], monkeypatch)
+    with pytest.raises(UpdateFailed):
+        await coord._async_update_data()
+    clock.now += 41
+    with pytest.raises(ConfigEntryAuthFailed):
+        await coord._async_update_data()
+    assert client.session.posts == 2
+
+
+@pytest.mark.asyncio
+async def test_concurrent_callers_during_hold_cause_no_extra_post(monkeypatch):
+    coord, client, clock = _offline_coord([403, 200, 200, 200], monkeypatch)
+    with pytest.raises(UpdateFailed):
+        await coord._async_update_data()
+    results = await asyncio.gather(
+        coord._async_update_data(),
+        client.connect_ws(),  # WS reconnect
+        client.get_atx(),  # a button press
+        return_exceptions=True,
+    )
+    assert all(isinstance(r, CometAuthError | UpdateFailed) for r in results)
+    assert client.session.posts == 1
+    clock.now += 41
+    await coord._async_update_data()
+    assert client.session.posts == 2
+
+
+@pytest.mark.asyncio
+async def test_hold_not_extended_by_repeated_errors(monkeypatch):
+    coord, client, clock = _offline_coord([403, 200], monkeypatch)
+    with pytest.raises(UpdateFailed):
+        await coord._async_update_data()
+    until, api_until = coord._auth_hold_until, client.api._login_hold_until
+    clock.now += 3
+    with pytest.raises(UpdateFailed):
+        await coord._async_update_data()
+    assert coord._auth_hold_until == until
+    assert client.api._login_hold_until == api_until
+
+
+@pytest.mark.asyncio
+async def test_no_prior_offline_reauths_immediately(monkeypatch):
+    coord, client, clock = _offline_coord([403], monkeypatch, offline=False)
+    with pytest.raises(ConfigEntryAuthFailed):
+        await coord._async_update_data()
+    coord2, client2, _ = _offline_coord([403], monkeypatch, offline=False)
+    await coord2._ws_loop()
+    assert coord2.entry.async_start_reauth_calls == 1
+    assert client.session.posts == client2.session.posts == 1
+
+
+@pytest.mark.asyncio
+async def test_invalid_totp_secret_reauths_immediately(monkeypatch):
+    coord, client, _ = _offline_coord(
+        [200], monkeypatch, totp_secret="!!notbase32!!"
+    )
+    with pytest.raises(ConfigEntryAuthFailed):
+        await coord._async_update_data()
+    assert client.session.posts == 0

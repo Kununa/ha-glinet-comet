@@ -365,6 +365,66 @@ async def test_reauth_logs_in_when_token_still_stale():
     assert len(session.requests) == 1
 
 
+# --- Login rejection counter and hold ---
+
+
+@pytest.mark.asyncio
+async def test_login_rejections_count_and_reset_on_success():
+    session = _FakeSession([_FakeResp(403), _FakeResp(401), _login_ok()])
+    client = _client(session)
+    for expected in (1, 2):
+        with pytest.raises(CometAuthError):
+            await client.async_login()
+        assert client.login_rejections == expected
+    await client.async_login()
+    assert client.login_rejections == 0
+
+
+@pytest.mark.asyncio
+async def test_non_rejections_do_not_count():
+    session = _FakeSession(
+        [aiohttp.ClientConnectionError("x"), _ok({"two_step_required": True})]
+    )
+    client = _client(session)
+    with pytest.raises(CometConnectionError):
+        await client.async_login()
+    with pytest.raises(CometAuthError):
+        await client.async_login()
+    assert client.login_rejections == 0
+
+
+@pytest.mark.asyncio
+async def test_hold_login_blocks_post_for_any_caller_until_expiry(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr("custom_components.glinet_comet.api.monotonic", lambda: now[0])
+    session = _FakeSession([_FakeResp(403), _login_ok("FRESH")])
+    client = _client(session)
+    client._token = "OLD"
+    with pytest.raises(CometAuthError):
+        await client._reauth("OLD")
+    client.hold_login(120)
+    client._token = None
+    now[0] += 60  # past the share window, still held
+    with pytest.raises(CometAuthError):
+        await client._reauth(None)
+    with pytest.raises(CometAuthError):
+        await client._reauth("OLD")
+    assert len(session.requests) == 1
+    now[0] += 61
+    assert await client._reauth("OLD") == "FRESH"
+    assert len(session.requests) == 2
+    assert client._login_hold_until is None
+
+
+@pytest.mark.asyncio
+async def test_explicit_login_ignores_hold():
+    session = _FakeSession([_login_ok("T")])
+    client = _client(session)
+    client.hold_login(120)
+    await client.async_login()
+    assert client._token == "T"
+
+
 # --- GPIO actions ---
 
 

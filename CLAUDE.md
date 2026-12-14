@@ -125,6 +125,17 @@ which runs `glkvm` — GL.iNet's fork of PiKVM's `kvmd`.
   caller whose 401 arrives *after* a login already failed for the same
   stale token re-raises too, within `LOGIN_FAILURE_SHARE_WINDOW` (30s).
   Net: one burst of 401s = one login attempt against the lockout counter.
+- Boot-time rejection (v0.7.1): `CometApiClient.login_rejections` counts
+  consecutive login POSTs rejected 401/403 (reset on success; invalid TOTP
+  secret, two-step and connection errors don't count). `hold_login(s)` makes
+  `_reauth` re-raise `_last_login_error` without POSTing, for every caller,
+  until expiry/success; explicit `async_login()` ignores it. Coordinator
+  `_was_offline` (set when an established WS drops, cleared on WS connect):
+  if set and `login_rejections == 1`, `_defer_auth_error()` arms the hold once
+  per rejection (`login_gen`) for `AUTH_RETRY_DELAY` (120s, `const.py`) and
+  returns the wait; poll raises `UpdateFailed`, `_ws_loop` warns, sleeps
+  wait+1s and retries. A second rejection (or no prior offline) -> reauth as
+  before. Max 2 login POSTs in total.
 - `.comet_pass` (dev tool only, gitignored) values may be wrapped in one
   matching pair of quotes (`user: "admin"`); `_unquote()` strips exactly
   one such pair, no more.
@@ -270,9 +281,9 @@ Existing reads match the RM1PE shapes. New:
 ## Firmware install (v0.7.0; contract from public glkvm source 1.10.0; verified live 2026-12-14, Comet X V1.10.3 → V1.10.5; PoE install untested)
 
 - Observed: WS down ~3 min for flash + reboot. One login was rejected (403)
-  during that window although the credentials were fine (cause unconfirmed;
-  maybe the clock before NTP sync), leaving a stale HA reauth prompt. If the
-  WS loop hits that 403 instead of the poll, `_ws_loop` returns for good.
+  during that window although the credentials were fine; valid login was
+  accepted again 47s later (cause unconfirmed). Since v0.7.1 a first
+  rejection after an offline period waits 120s and retries once (see Auth).
 
 - `GET upgrade/download` -> `{size}` at once, downloads in background (calling
   again restarts it; side-effecting GET, in `NEVER_TOUCH`). `GET
