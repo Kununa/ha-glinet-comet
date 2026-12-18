@@ -19,14 +19,14 @@ from .entity import CometEntity, CometGpioEntity
 from .gpio import async_setup_gpio_entities
 
 
-def _set_jiggler_enabled(data: dict[str, Any], value: bool) -> None:
-    """Optimistically set ``hid.jiggler.enabled`` in coordinator state."""
+def _set_jiggler_on(data: dict[str, Any], value: bool) -> None:
+    """Optimistically set ``hid.jiggler.active`` (switched on) in coordinator state."""
     hid = data.setdefault("hid", {})
     jiggler = hid.get("jiggler")
     if not isinstance(jiggler, dict):
         jiggler = {}
         hid["jiggler"] = jiggler
-    jiggler["enabled"] = value
+    jiggler["active"] = value
 
 
 def _set_hid_connected(data: dict[str, Any], value: bool) -> None:
@@ -45,16 +45,19 @@ class CometSwitchDescription(SwitchEntityDescription):
     # coordinator.push_partial (applied to an empty dict to build the patch) -- needed for state the device doesn't push back over
     # the WebSocket event stream.
     optimistic_fn: Callable[[dict[str, Any], bool], None] | None = None
+    # Extra availability check on coordinator data (e.g. the feature is off).
+    available_fn: Callable[[dict[str, Any]], bool] | None = None
 
 
 SWITCHES: tuple[CometSwitchDescription, ...] = (
     CometSwitchDescription(
         key="hid_jiggler",
         translation_key="hid_jiggler",
-        value_fn=parsers.jiggler_enabled,
+        value_fn=parsers.jiggler_on,
+        available_fn=lambda data: parsers.jiggler_enabled(data) is not False,
         turn_on_fn=lambda client: client.set_hid_jiggler(True),
         turn_off_fn=lambda client: client.set_hid_jiggler(False),
-        optimistic_fn=_set_jiggler_enabled,
+        optimistic_fn=_set_jiggler_on,
     ),
     CometSwitchDescription(
         key="hid_connected",
@@ -108,6 +111,14 @@ class CometSwitch(CometEntity, SwitchEntity):
         super().__init__(coordinator, entry)
         self.entity_description = description
         self._attr_unique_id = f"{entry.entry_id}_{description.key}"
+
+    @property
+    def available(self) -> bool:
+        """Also require the description's ``available_fn``, if any."""
+        if not super().available:
+            return False
+        fn = self.entity_description.available_fn
+        return fn is None or fn(self.coordinator.data or {})
 
     @property
     def is_on(self) -> bool | None:
