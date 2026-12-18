@@ -391,3 +391,15 @@ async def test_stop_cancels_inflight_start_promptly():
     await asyncio.sleep(0.05)
     await asyncio.wait_for(m.stop(), 2)
     assert await asyncio.wait_for(w, 2) is False
+
+
+
+async def test_notify_streamer_ignores_online_without_signal():
+    """V1.10 reports source.online with no HDMI signal: not treated as online."""
+    m, _, _ = mgr()
+    m.notify_streamer(
+        {"streamer": {"streamer": {"hdmi": {"signal": False},
+                                   "source": {"online": True, "real_resolution": "no_signal"}}}}
+    )
+    assert not m._online_event.is_set()
+    await m.stop()

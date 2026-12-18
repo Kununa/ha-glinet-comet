@@ -141,12 +141,28 @@ def hdmi_signal(data: dict[str, Any]) -> bool | None:
     return _as_bool(_dig(streamer, "source.online"))
 
 
+def _no_signal(streamer: dict[str, Any]) -> bool:
+    """Return True when the streamer explicitly reports no HDMI input signal.
+
+    Firmware V1.10.x keeps ``source.online: true`` and a default
+    ``source.resolution`` while ``real_resolution`` is ``"no_signal"`` and
+    ``hdmi.signal`` is false, so ``source.online`` alone is not trustworthy.
+    """
+    if _as_bool(_dig(streamer, "hdmi.signal")) is False:
+        return True
+    real = first_path(streamer, "source.real_resolution", "real_resolution")
+    return real == "no_signal"
+
+
 def source_online(data: dict[str, Any]) -> bool | None:
     """Return whether the capture source is online (``None`` if streamer is down)."""
     streamer = _dig(data, "streamer.streamer")
     if not isinstance(streamer, dict):
         return None
-    return _as_bool(_dig(streamer, "source.online"))
+    online = _as_bool(_dig(streamer, "source.online"))
+    if online and _no_signal(streamer):
+        return False
+    return online
 
 
 def hdmi_out_signal(data: dict[str, Any]) -> bool | None:
@@ -160,7 +176,7 @@ def hdmi_out_signal(data: dict[str, Any]) -> bool | None:
 def video_resolution(data: dict[str, Any]) -> str | None:
     """Return the current capture resolution as ``"{width}x{height}"``."""
     streamer = _dig(data, "streamer.streamer")
-    if not isinstance(streamer, dict):
+    if not isinstance(streamer, dict) or _no_signal(streamer):
         return None
     width = _as_int(_dig(streamer, "source.resolution.width"))
     height = _as_int(_dig(streamer, "source.resolution.height"))

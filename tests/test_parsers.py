@@ -936,3 +936,45 @@ def test_jiggler_on_reads_active_not_enabled(live):
     assert parsers.jiggler_on({"hid": {"jiggler": True}}) is True
     assert parsers.jiggler_on({}) is None
     assert parsers.jiggler_on(live) is parsers.jiggler_active(live)
+
+
+def test_source_online_false_without_hdmi_signal():
+    """Firmware V1.10.x reports source.online true with no HDMI signal."""
+    no_signal = {
+        "streamer": {
+            "streamer": {
+                "hdmi": {"signal": False, "out_signal": False},
+                "source": {
+                    "online": True,
+                    "real_resolution": "no_signal",
+                    "resolution": {"width": 1920, "height": 1080},
+                },
+            }
+        }
+    }
+    assert parsers.source_online(no_signal) is False
+    assert parsers.video_resolution(no_signal) is None
+    only_real = {
+        "streamer": {
+            "streamer": {"source": {"online": True, "real_resolution": "no_signal"}}
+        }
+    }
+    assert parsers.source_online(only_real) is False
+
+
+def test_source_online_with_hdmi_signal():
+    live = {
+        "streamer": {
+            "streamer": {
+                "hdmi": {"signal": True},
+                "source": {
+                    "online": True,
+                    "real_resolution": "2560x1440@60",
+                    "resolution": {"width": 2560, "height": 1440},
+                },
+            }
+        }
+    }
+    assert parsers.source_online(live) is True
+    assert parsers.video_resolution(live) == "2560x1440"
+
