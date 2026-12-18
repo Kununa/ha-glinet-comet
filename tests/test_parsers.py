@@ -927,3 +927,45 @@ def test_switch_port_caches_do_not_thrash_across_entries():
     oa, ob = parsers.switch_port_options(a), parsers.switch_port_options(b)
     assert parsers.switch_ports(a) is pa and parsers.switch_ports(b) is pb
     assert parsers.switch_port_options(a) is oa and parsers.switch_port_options(b) is ob
+
+
+def test_source_online_false_without_hdmi_signal():
+    """Firmware V1.10.x reports source.online true with no HDMI signal."""
+    no_signal = {
+        "streamer": {
+            "streamer": {
+                "hdmi": {"signal": False, "out_signal": False},
+                "source": {
+                    "online": True,
+                    "real_resolution": "no_signal",
+                    "resolution": {"width": 1920, "height": 1080},
+                },
+            }
+        }
+    }
+    assert parsers.source_online(no_signal) is False
+    assert parsers.video_resolution(no_signal) is None
+    only_real = {
+        "streamer": {
+            "streamer": {"source": {"online": True, "real_resolution": "no_signal"}}
+        }
+    }
+    assert parsers.source_online(only_real) is False
+
+
+def test_source_online_with_hdmi_signal():
+    live = {
+        "streamer": {
+            "streamer": {
+                "hdmi": {"signal": True},
+                "source": {
+                    "online": True,
+                    "real_resolution": "2560x1440@60",
+                    "resolution": {"width": 2560, "height": 1440},
+                },
+            }
+        }
+    }
+    assert parsers.source_online(live) is True
+    assert parsers.video_resolution(live) == "2560x1440"
+
