@@ -5,6 +5,11 @@ capture; a real WebRTC viewer does. This module connects a receive-only
 peer (ICE + DTLS handshake via aioice/pyOpenSSL; SRTP is dropped unread, so
 nothing is decoded) purely to keep the capture up. Dependencies are imported
 lazily in an executor.
+
+Firmware V1.10+ has no ``/lws/ws`` backend (nginx answers 502) but no longer
+needs one: there, kvmd locks the HDMI capture for any ``stream=1`` event
+socket, so the manager falls back to holding such a socket
+(``CometStreamHold``) for the wake window instead.
 """
 
 from __future__ import annotations
@@ -333,6 +338,71 @@ class CometVideoSession:
         self._closed.set()
 
 
+class CometStreamHold:
+    """Wake fallback for firmware without ``/lws/ws``: hold a ``stream=1`` socket.
+
+    Same lifecycle surface as ``CometVideoSession`` (``start``/``stop``/
+    ``alive``/``connected``/``wait_closed``). Incoming frames are drained and
+    ignored; the coordinator's own socket already carries the state.
+    """
+
+    def __init__(self, client: Any) -> None:
+        """Initialize (no I/O)."""
+        self._client = client
+        self._ws: Any = None
+        self._task: asyncio.Task[None] | None = None
+        self._closed = asyncio.Event()
+
+    @property
+    def alive(self) -> bool:
+        """Return whether the socket is open."""
+        return self._ws is not None and not self._closed.is_set()
+
+    @property
+    def connected(self) -> bool:
+        """Return whether the socket is open (no handshake beyond that)."""
+        return self.alive
+
+    async def wait_closed(self) -> None:
+        """Block until the socket drops or the hold is stopped."""
+        await self._closed.wait()
+
+    async def start(self) -> None:
+        """Open the ``stream=1`` event socket."""
+        self._ws = await self._client.connect_ws(stream=True)
+        self._task = asyncio.create_task(self._drain())
+
+    async def _drain(self) -> None:
+        try:
+            async for m in self._ws:
+                if m.type in (
+                    aiohttp.WSMsgType.CLOSE,
+                    aiohttp.WSMsgType.CLOSING,
+                    aiohttp.WSMsgType.CLOSED,
+                    aiohttp.WSMsgType.ERROR,
+                ):
+                    break
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("stream hold socket error", exc_info=True)
+        finally:
+            self._closed.set()
+
+    async def stop(self) -> None:
+        """Close the socket. Idempotent."""
+        task, self._task = self._task, None
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        ws, self._ws = self._ws, None
+        if ws is not None:
+            with contextlib.suppress(Exception):
+                await ws.close()
+        self._closed.set()
+
+
 class CometVideoManager:
     """Owns the (single) viewer session: on-demand wake and continuous hold."""
 
@@ -340,13 +410,16 @@ class CometVideoManager:
         """Initialize (cheap; deps are not imported here)."""
         self._hass = hass
         self._coord = coordinator
-        self._session: CometVideoSession | None = None
+        self._session: CometVideoSession | CometStreamHold | None = None
         self._lock = asyncio.Lock()
         self._deadline = 0.0
         self._hold_task: asyncio.Task[None] | None = None
         self._continuous = False
         self._cont_task: asyncio.Task[None] | None = None
         self._unsupported = False
+        # Set once /lws/ws is known missing (or WebRTC deps can't load): wake
+        # by holding a stream=1 socket instead (firmware V1.10+).
+        self._stream_fallback = False
         self._stopped = False
         self._warned: set[str] = set()
         self._online_event = asyncio.Event()
@@ -370,13 +443,20 @@ class CometVideoManager:
                 self._session = None
             session = None
             try:
-                deps = await _load_deps(self._hass)
-                session = CometVideoSession(self._coord.client, deps)
-                self._start_task = asyncio.ensure_future(session.start())
-                try:
-                    await asyncio.wait_for(self._start_task, START_TIMEOUT)
-                finally:
-                    self._start_task = None
+                while True:
+                    try:
+                        session = await self._start_session()
+                        break
+                    except (CometUnsupportedError, ImportError) as err:
+                        if self._stream_fallback:
+                            raise
+                        self._stream_fallback = True
+                        session = None
+                        _LOGGER.debug(
+                            "WebRTC video wake unavailable (%s); "
+                            "using a stream=1 event socket instead",
+                            err,
+                        )
             except asyncio.CancelledError:
                 if self._stopped and not (
                     (t := asyncio.current_task()) and t.cancelling()
@@ -385,9 +465,7 @@ class CometVideoManager:
                 raise
             except (CometUnsupportedError, ImportError) as err:
                 self._unsupported = True
-                _LOGGER.warning(
-                    "WebRTC video wake unsupported on this device (%s)", err
-                )
+                _LOGGER.warning("Video wake unsupported on this device (%s)", err)
                 return False
             except Exception as err:  # noqa: BLE001
                 if session is not None:
@@ -404,6 +482,25 @@ class CometVideoManager:
                 return False
             self._session = session
             return True
+
+    async def _start_session(self) -> CometVideoSession | CometStreamHold:
+        """Start one viewer: a WebRTC session, or the stream=1 fallback."""
+        session: CometVideoSession | CometStreamHold
+        if self._stream_fallback:
+            session = CometStreamHold(self._coord.client)
+        else:
+            deps = await _load_deps(self._hass)
+            session = CometVideoSession(self._coord.client, deps)
+        self._start_task = asyncio.ensure_future(session.start())
+        try:
+            await asyncio.wait_for(self._start_task, START_TIMEOUT)
+        except BaseException:
+            if isinstance(session, CometStreamHold):
+                await session.stop()  # CometVideoSession.start cleans up itself
+            raise
+        finally:
+            self._start_task = None
+        return session
 
     async def _stop_session(self) -> None:
         async with self._lock:
@@ -481,6 +578,11 @@ class CometVideoManager:
                     await asyncio.sleep(backoff)
                     backoff = min(backoff * 2, BACKOFF_MAX)
                     continue
+                if self._stream_fallback:
+                    # The coordinator's own socket is already a stream=1
+                    # client in continuous mode; a second one adds nothing.
+                    await self._stop_session()
+                    return
                 session = self._session
                 if session is None:
                     return
