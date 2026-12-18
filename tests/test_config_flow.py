@@ -20,6 +20,7 @@ from custom_components.glinet_comet.const import (
     CONF_HOST,
     CONF_HTTP_TIMEOUT,
     CONF_KEEP_VIDEO_ACTIVE,
+    CONF_WAKE_DEVICE,
     CONF_PASSWORD,
     CONF_SCAN_INTERVAL,
     CONF_TOTP_SECRET,
@@ -300,6 +301,7 @@ async def test_options_flow_round_trip():
         CONF_HTTP_TIMEOUT: 10,
         CONF_ENABLE_ATX: True,
         CONF_KEEP_VIDEO_ACTIVE: True,
+        CONF_WAKE_DEVICE: True,
     }
     result = await flow.async_step_init(user_input)
     assert result["data"] == user_input

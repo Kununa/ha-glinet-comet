@@ -29,6 +29,7 @@ import aiohttp
 
 from . import parsers
 from .api import CometUnsupportedError
+from .const import WAKE_KEY
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -43,6 +44,8 @@ BACKOFF_MIN = 10.0
 BACKOFF_MAX = 300.0
 STABLE_SECONDS = 60.0
 ONLINE_BUDGET = 7.0
+# Minimum gap between wake key presses (camera refreshes call wake() often).
+WAKE_KEY_INTERVAL = 5.0
 ANSWER_TIMEOUT = 10.0
 POST_ANSWER_DELAY = 0.5
 ICE_TIMEOUT = 15.0
@@ -424,6 +427,7 @@ class CometVideoManager:
         self._warned: set[str] = set()
         self._online_event = asyncio.Event()
         self._start_task: asyncio.Task[None] | None = None
+        self._wake_key_at: float | None = None
 
     def notify_streamer(self, state: dict[str, Any]) -> None:
         """Track capture-source online state from coordinator state."""
@@ -520,6 +524,7 @@ class CometVideoManager:
             return False
         if self._hold_task is None:
             self._hold_task = asyncio.create_task(self._hold_loop())
+        await self._press_wake_key()
         end = monotonic() + ONLINE_BUDGET
         while monotonic() < end:
             try:
@@ -535,6 +540,24 @@ class CometVideoManager:
                     except Exception:  # noqa: BLE001
                         _LOGGER.debug("streamer poll failed", exc_info=True)
         return self._online_event.is_set()
+
+    async def _press_wake_key(self) -> None:
+        """Press WAKE_KEY on the target if enabled and there is no picture.
+
+        A display that has gone dark (e.g. a Mac at its lock screen) sends no
+        HDMI signal, so the capture can't come online until the target wakes;
+        a key press does that where mouse movement (and the jiggler) don't.
+        """
+        if not getattr(self._coord, "wake_device", False) or self._online_event.is_set():
+            return
+        now = monotonic()
+        if self._wake_key_at is not None and now - self._wake_key_at < WAKE_KEY_INTERVAL:
+            return
+        self._wake_key_at = now
+        try:
+            await self._coord.client.send_shortcut(WAKE_KEY)
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("wake key press failed", exc_info=True)
 
     async def _hold_loop(self) -> None:
         try:

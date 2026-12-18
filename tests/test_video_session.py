@@ -56,6 +56,13 @@ class FakeClient:
         self.exc = exc
         self.connects = 0
         self.wss: list[FakeWS] = []
+        self.shortcuts: list[str] = []
+        self.shortcut_exc = None
+
+    async def send_shortcut(self, keys):
+        self.shortcuts.append(keys)
+        if self.shortcut_exc:
+            raise self.shortcut_exc
 
     async def connect_lws(self):
         self.connects += 1
@@ -468,4 +475,55 @@ async def test_notify_streamer_ignores_online_without_signal():
                                    "source": {"online": True, "real_resolution": "no_signal"}}}}
     )
     assert not m._online_event.is_set()
+
+
+async def test_wake_device_presses_shift_when_no_picture(monkeypatch):
+    monkeypatch.setattr(vs, "ONLINE_BUDGET", 0.05)
+    m, client, coord = mgr()
+    coord.wake_device = True
+    await m.wake()
+    assert client.shortcuts == ["ShiftLeft"]
+    await m.stop()
+
+
+async def test_wake_device_off_presses_nothing(monkeypatch):
+    monkeypatch.setattr(vs, "ONLINE_BUDGET", 0.05)
+    m, client, coord = mgr()
+    coord.wake_device = False
+    await m.wake()
+    assert client.shortcuts == []
+    await m.stop()
+
+
+async def test_wake_device_skips_key_when_picture_present():
+    m, client, coord = mgr()
+    coord.wake_device = True
+    m.notify_streamer(ONLINE)
+    assert await m.wake() is True
+    assert client.shortcuts == []
+    await m.stop()
+
+
+async def test_wake_device_rate_limits_key(monkeypatch):
+    monkeypatch.setattr(vs, "ONLINE_BUDGET", 0.05)
+    m, client, coord = mgr()
+    coord.wake_device = True
+    await asyncio.gather(m.wake(), m.wake())
+    await m.wake()
+    assert client.shortcuts == ["ShiftLeft"]
+    monkeypatch.setattr(vs, "WAKE_KEY_INTERVAL", 0.0)
+    await m.wake()
+    assert client.shortcuts == ["ShiftLeft", "ShiftLeft"]
+    await m.stop()
+
+
+async def test_wake_device_key_error_does_not_break_wake(monkeypatch):
+    monkeypatch.setattr(vs, "ONLINE_BUDGET", 0.05)
+    client = FakeClient()
+    client.shortcut_exc = RuntimeError("hid busy")
+    m, _, coord = mgr(client)
+    coord.wake_device = True
+    assert await m.wake() is False
+    assert client.shortcuts == ["ShiftLeft"]
+    assert client.connects == 1
     await m.stop()
