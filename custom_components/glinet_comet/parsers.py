@@ -201,7 +201,9 @@ def hid_connected(data: dict[str, Any]) -> bool | None:
 
 
 def jiggler_enabled(data: dict[str, Any]) -> bool | None:
-    """Return whether the mouse jiggler is enabled.
+    """Return whether the jiggler feature is available (kvmd ``enabled``).
+
+    Not whether it is switched on: that is ``jiggler_on`` (kvmd ``active``).
 
     ``hid.jiggler`` is normally a dict with an ``enabled`` key, but a bare
     bool is also accepted for robustness across firmware variants.
@@ -214,8 +216,24 @@ def jiggler_enabled(data: dict[str, Any]) -> bool | None:
     return None
 
 
+def jiggler_on(data: dict[str, Any]) -> bool | None:
+    """Return whether the mouse jiggler is switched on.
+
+    kvmd reports ``{"enabled": <feature available>, "active": <switched on>}``
+    and ``POST /api/hid/set_params?jiggler=`` toggles ``active`` (only while
+    ``enabled``), so the switch state is ``active``, not ``enabled``. A bare
+    bool is accepted for robustness across firmware variants.
+    """
+    jiggler = _dig(data, "hid.jiggler")
+    if isinstance(jiggler, bool):
+        return jiggler
+    if isinstance(jiggler, dict):
+        return _as_bool(jiggler.get("active"))
+    return None
+
+
 def jiggler_active(data: dict[str, Any]) -> bool | None:
-    """Return whether the mouse jiggler is currently actively moving the mouse."""
+    """Return kvmd's ``jiggler.active`` (the jiggler is switched on)."""
     jiggler = _dig(data, "hid.jiggler")
     if not isinstance(jiggler, dict):
         return None

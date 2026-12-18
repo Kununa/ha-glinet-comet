@@ -927,3 +927,12 @@ def test_switch_port_caches_do_not_thrash_across_entries():
     oa, ob = parsers.switch_port_options(a), parsers.switch_port_options(b)
     assert parsers.switch_ports(a) is pa and parsers.switch_ports(b) is pb
     assert parsers.switch_port_options(a) is oa and parsers.switch_port_options(b) is ob
+
+
+def test_jiggler_on_reads_active_not_enabled(live):
+    """kvmd: enabled = feature available, active = switched on."""
+    assert parsers.jiggler_on({"hid": {"jiggler": {"enabled": True, "active": False}}}) is False
+    assert parsers.jiggler_on({"hid": {"jiggler": {"enabled": True, "active": True}}}) is True
+    assert parsers.jiggler_on({"hid": {"jiggler": True}}) is True
+    assert parsers.jiggler_on({}) is None
+    assert parsers.jiggler_on(live) is parsers.jiggler_active(live)
