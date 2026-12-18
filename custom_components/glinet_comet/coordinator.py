@@ -65,9 +65,11 @@ from .const import (
     AUTH_RETRY_DELAY,
     CONF_KEEP_VIDEO_ACTIVE,
     CONF_SCAN_INTERVAL,
+    CONF_WAKE_DEVICE,
     CONF_WS_RECONNECT_DELAY,
     DEFAULT_KEEP_VIDEO_ACTIVE,
     DEFAULT_SCAN_INTERVAL,
+    DEFAULT_WAKE_DEVICE,
     DEFAULT_WS_RECONNECT_DELAY,
     DOMAIN,
     SLOW_READ_INTERVAL,
@@ -141,6 +143,10 @@ class CometDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry = entry
         self._keep_video_active = entry.options.get(
             CONF_KEEP_VIDEO_ACTIVE, DEFAULT_KEEP_VIDEO_ACTIVE
+        )
+        # Press a key when a video wake finds no picture (display asleep).
+        self.wake_device: bool = entry.options.get(
+            CONF_WAKE_DEVICE, DEFAULT_WAKE_DEVICE
         )
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._ws_task: asyncio.Task[None] | None = None

@@ -1490,6 +1490,13 @@ def test_keep_video_active_defaults_off():
     assert make_coordinator(FakeClient())._keep_video_active is False
 
 
+def test_wake_device_defaults_off():
+    from custom_components.glinet_comet.const import DEFAULT_WAKE_DEVICE
+
+    assert DEFAULT_WAKE_DEVICE is False
+    assert make_coordinator(FakeClient()).wake_device is False
+
+
 # --- change detection / registry sync / ws-gated polls ------------------------
 
 

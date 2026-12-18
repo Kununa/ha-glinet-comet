@@ -43,6 +43,7 @@ from .const import (
     CONF_TOTP_SECRET,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
+    CONF_WAKE_DEVICE,
     CONF_WS_RECONNECT_DELAY,
     DEFAULT_ENABLE_ATX,
     DEFAULT_HTTP_TIMEOUT,
@@ -50,6 +51,7 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_USERNAME,
     DEFAULT_VERIFY_SSL,
+    DEFAULT_WAKE_DEVICE,
     DEFAULT_WS_RECONNECT_DELAY,
     DOMAIN,
 )
@@ -344,6 +346,10 @@ class CometOptionsFlow(OptionsFlowWithReload):
                         default=options.get(
                             CONF_KEEP_VIDEO_ACTIVE, DEFAULT_KEEP_VIDEO_ACTIVE
                         ),
+                    ): bool,
+                    vol.Required(
+                        CONF_WAKE_DEVICE,
+                        default=options.get(CONF_WAKE_DEVICE, DEFAULT_WAKE_DEVICE),
                     ): bool,
                 }
             ),

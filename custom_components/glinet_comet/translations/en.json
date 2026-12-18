@@ -64,14 +64,16 @@
           "ws_reconnect_delay": "WebSocket reconnect delay (seconds)",
           "http_timeout": "HTTP request timeout (seconds)",
           "enable_atx": "Enable ATX power control",
-          "keep_video_active": "Keep video capture active"
+          "keep_video_active": "Keep video capture active",
+          "wake_device": "Wake device for snapshots"
         },
         "data_description": {
           "scan_interval": "How often to poll the slow HTTP data (hostname, network, firmware)",
           "ws_reconnect_delay": "How long to wait before reconnecting a dropped WebSocket connection",
           "http_timeout": "Timeout for HTTP API requests",
           "enable_atx": "Create ATX power entities (requires GL.iNet's ATX board; entities are unavailable without it)",
-          "keep_video_active": "Keep the Comet's video capture running so HDMI signal, resolution, FPS, and the Screen camera snapshot work (uses Comet CPU); off (default) = only while someone views the web UI"
+          "keep_video_active": "Keep the Comet's video capture running so HDMI signal, resolution, FPS, and the Screen camera snapshot work (uses Comet CPU); off (default) = only while someone views the web UI",
+          "wake_device": "When the Screen camera finds no picture because the target's display is off, press Shift on the target to wake it (e.g. a Mac at its lock screen). Shift types nothing, but the key press reaches whatever is focused on the target"
         }
       }
     }
