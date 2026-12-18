@@ -66,6 +66,17 @@ class FakeClient:
         self.wss.append(ws)
         return ws
 
+    stream_connects = 0
+    stream_wss: list = []
+
+    async def connect_ws(self, stream=True):
+        assert stream is True
+        self.stream_connects += 1
+        await asyncio.sleep(0)
+        ws = FakeWS()
+        self.stream_wss = [*self.stream_wss, ws]
+        return ws
+
 
 def deps():
     return vs._import_deps()
@@ -250,13 +261,68 @@ async def test_session_stops_after_hold(monkeypatch):
 
 
 @pytest.mark.parametrize("status", [404, 502])
-async def test_unsupported_logged_once(status, caplog):
+async def test_no_lws_falls_back_to_stream_socket(status, caplog, monkeypatch):
+    """Firmware V1.10+: /lws/ws is gone, a stream=1 socket wakes the capture."""
+    monkeypatch.setattr(vs, "ONLINE_BUDGET", 0.05)
     m, client, _ = mgr(FakeClient(exc=CometUnsupportedError("x", status=status)))
     with caplog.at_level(logging.WARNING):
-        assert await m.wake() is False
-        assert await m.wake() is False
-    assert client.connects == 1
-    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
+        await m.wake(hold=0.05)
+        await asyncio.sleep(0.2)  # hold expires, socket closed
+        await m.wake(hold=10)
+    assert client.connects == 1  # lws tried once, never again
+    assert client.stream_connects == 2
+    assert isinstance(m._session, vs.CometStreamHold)
+    assert client.stream_wss[0].closed
+    assert m._unsupported is False
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    await m.stop()
+    assert client.stream_wss[1].closed
+
+
+async def test_stream_fallback_returns_true_when_online():
+    m, client, _ = mgr(FakeClient(exc=CometUnsupportedError("x", status=502)))
+    m.notify_streamer(ONLINE)
+    assert await m.wake() is True
+    assert client.stream_connects == 1
+    await m.stop()
+
+
+async def test_stream_fallback_on_missing_webrtc_deps(monkeypatch):
+    monkeypatch.setattr(vs, "ONLINE_BUDGET", 0.05)
+
+    async def no_deps(hass):
+        raise ImportError("aioice")
+
+    monkeypatch.setattr(vs, "_load_deps", no_deps)
+    m, client, _ = mgr()
+    await m.wake()
+    assert client.connects == 0 and client.stream_connects == 1
+    await m.stop()
+
+
+async def test_stream_hold_closes_when_socket_drops():
+    client = FakeClient()
+    hold = vs.CometStreamHold(client)
+    await hold.start()
+    assert hold.alive and hold.connected
+    client.stream_wss[0].drop()
+    await asyncio.wait_for(hold.wait_closed(), 1)
+    assert not hold.alive
+    await hold.stop()
+    await hold.stop()  # idempotent
+    assert client.stream_wss[0].closed
+
+
+async def test_continuous_skips_stream_fallback(monkeypatch):
+    """Continuous mode already runs a stream=1 coordinator socket."""
+    monkeypatch.setattr(vs, "CONT_DELAY", 0.01)
+    m, client, _ = mgr(FakeClient(exc=CometUnsupportedError("x", status=502)))
+    m.async_on_ws_connected()
+    await asyncio.sleep(0.1)
+    assert m._cont_task is None and m._session is None
+    assert all(ws.closed for ws in client.stream_wss)
+    await m.stop()
+
 
 
 async def test_continuous_noop_when_online(monkeypatch):
